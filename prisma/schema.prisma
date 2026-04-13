@@ -1,0 +1,239 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// 用户角色
+enum UserRole {
+  USER      // 普通用户
+  ADMIN     // 管理员
+}
+
+// 用户表
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  nickname     String?
+  role         UserRole  @default(USER)
+  isDeveloper  Boolean   @default(false) @map("is_developer")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  orders       Order[]
+  developer    Developer?
+  reviews      Review[]
+  passwordResets PasswordReset[]
+
+  @@map("users")
+}
+
+// 开发者表
+model Developer {
+  id            String          @id @default(uuid())
+  userId        String          @unique @map("user_id")
+  user          User            @relation(fields: [userId], references: [id])
+  storeName     String          @map("store_name") // 店铺名称
+  description   String?         // 店铺描述
+  avatar        String?         // 头像 URL
+  status        DeveloperStatus @default(PENDING)
+  totalEarnings Decimal         @default(0) @map("total_earnings") // 累计收入（分）
+  balance       Decimal         @default(0) @map("balance") // 可提现余额（分）
+  contactEmail  String?         @map("contact_email") // 联系邮箱
+  rejectReason  String?         @map("reject_reason") // 拒绝原因
+  reviewedAt    DateTime?       @map("reviewed_at") // 审核时间
+  reviewedBy    String?         @map("reviewed_by") // 审核人ID
+  tier          DeveloperTier   @default(BRONZE) // 开发者等级
+  avgRating     Decimal         @default(0) @map("avg_rating") // 平均评分（保留2位小数）
+  ratingCount   Int             @default(0) @map("rating_count") // 评价数量
+  totalSales    Int             @default(0) @map("total_sales") // 总销量
+  createdAt     DateTime        @default(now()) @map("created_at")
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+  products      Product[]
+  commissions   Commission[]
+  payouts       Payout[]
+
+  @@map("developers")
+}
+
+enum DeveloperStatus {
+  PENDING   // 待审核
+  APPROVED  // 已通过
+  REJECTED  // 已拒绝
+}
+
+enum DeveloperTier {
+  BRONZE   // 铜牌（0-999分）
+  SILVER   // 银牌（1000-4999分）
+  GOLD     // 金牌（5000-19999分）
+  PLATINUM // 白金（20000+分）
+}
+
+// 产品表（现在包含开发者关联）
+model Product {
+  id              String   @id @default(uuid())
+  developerId     String   @map("developer_id")
+  developer       Developer @relation(fields: [developerId], references: [id])
+  name            String
+  slug            String   @unique // 用于 URL
+  tagline         String   // 短描述
+  description     String   // 详细描述
+  price           Int      // 价格（分）
+  originalPrice   Int?    @map("original_price") // 原价（分）
+  coverImage      String?  @map("cover_image") // 封面图 URL
+  features        Json?    // 功能列表（JSON 数组）
+  packageFileUrl   String?  @map("package_file_url") // 下载文件 URL
+  version         String   @default("1.0")
+  status          ProductStatus @default(DRAFT)
+  salesCount      Int      @default(0) @map("sales_count")
+  avgRating       Decimal  @default(0) @map("avg_rating") // 平均评分
+  ratingCount     Int      @default(0) @map("rating_count") // 评价数量
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  orders          Order[]
+  commissions     Commission[]
+  reviews         Review[]
+
+  @@index([developerId])
+  @@index([status, createdAt])
+
+  @@map("products")
+}
+
+enum ProductStatus {
+  DRAFT     // 草稿
+  PUBLISHED // 已发布
+  ARCHIVED  // 已归档
+}
+
+// 订单表
+model Order {
+  id              String      @id @default(uuid())
+  orderNo         String      @unique @map("order_no") // 订单号
+  userId          String?     @map("user_id")
+  user            User?       @relation(fields: [userId], references: [id])
+  productId       String      @map("product_id")
+  product         Product     @relation(fields: [productId], references: [id])
+  amount          Int         // 支付金额（分）
+  platformFee     Int         @map("platform_fee") // 平台抽成（分）
+  developerShare  Int         @map("developer_share") // 开发者所得（分）
+  status          OrderStatus @default(PENDING)
+  paymentMethod   String?     @map("payment_method")
+  paymentNo       String?     @map("payment_no")
+  paidAt          DateTime?   @map("paid_at")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+  downloads       DownloadRecord[]
+  commission      Commission?
+
+  @@index([userId, status])
+  @@index([productId])
+  @@index([status, createdAt])
+
+  @@map("orders")
+}
+
+enum OrderStatus {
+  PENDING   // 待支付
+  PAID      // 已支付
+  CANCELLED // 已取消
+  REFUNDED  // 已退款
+}
+
+// 分成记录表
+model Commission {
+  id            String         @id @default(uuid())
+  orderId       String         @unique @map("order_id")
+  order         Order          @relation(fields: [orderId], references: [id])
+  developerId   String         @map("developer_id")
+  developer     Developer      @relation(fields: [developerId], references: [id])
+  productId     String         @map("product_id")
+  product       Product        @relation(fields: [productId], references: [id])
+  amount        Int            // 订单金额（分）
+  platformFee   Int            @map("platform_fee") // 平台抽成（按开发者等级浮动）（分）
+  developerShare Int            @map("developer_share") // 开发者所得（按开发者等级浮动）（分）
+  status        CommissionStatus @default(PENDING)
+  settled       Boolean        @default(false) // 是否已结算
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  @@index([developerId, status])
+
+  @@map("commissions")
+}
+
+enum CommissionStatus {
+  PENDING   // 待结算
+  SETTLED   // 已结算
+  WITHHELD  // 已扣除（退款等）
+}
+
+// 提现申请表
+model Payout {
+  id          String        @id @default(uuid())
+  developerId String        @map("developer_id")
+  developer   Developer     @relation(fields: [developerId], references: [id])
+  amount      Int           // 提现金额（分）
+  status      PayoutStatus  @default(PENDING)
+  bankInfo    String?       @map("bank_info") // 银行信息（加密存储）
+  remark      String?       // 备注
+  processedAt DateTime?     @map("processed_at")
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  @@index([developerId, status])
+
+  @@map("payouts")
+}
+
+enum PayoutStatus {
+  PENDING   // 待处理
+  APPROVED  // 已批准
+  REJECTED  // 已拒绝
+  COMPLETED // 已完成
+}
+
+// 下载记录表（防盗版）
+model DownloadRecord {
+  id          String   @id @default(uuid())
+  orderId     String   @map("order_id")
+  order       Order    @relation(fields: [orderId], references: [id])
+  ipAddress   String?  @map("ip_address")
+  userAgent   String?  @map("user_agent")
+  downloadedAt DateTime @default(now()) @map("downloaded_at")
+
+  @@index([orderId])
+
+  @@map("download_records")
+}
+
+// 评价表
+model Review {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id])
+  productId String   @map("product_id")
+  product   Product  @relation(fields: [productId], references: [id])
+  rating    Int      // 评分 1-5
+  content   String   // 评价内容
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, productId]) // 每个用户对每个产品只能评价一次
+  @@index([productId, createdAt])
+  @@map("reviews")
+}
+
+// 密码重置表
+model PasswordReset {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([token])
+  @@index([userId, usedAt])
+  @@map("password_resets")
+}
